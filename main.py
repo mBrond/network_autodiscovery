@@ -1,4 +1,4 @@
-from snmp_scanner.scanner import Scanner
+from scanner import Scanner
 import sys
 
 if __name__ == "__main__":

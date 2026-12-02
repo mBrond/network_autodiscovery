@@ -1,35 +1,74 @@
+import ipaddress
 import time
-from snmp_scanner.oui import get_fabricante, load_oui
+from oui import get_fabricante, load_oui
 from scapy.all import Ether, ARP, srp, conf, get_working_ifaces
-from snmp_scanner.device import Device
+from device import Device
 
 class Scanner:
     def __init__(self, ip_rede: str = None, modo_iface: str = 'real'):
         self.ip_rede = ip_rede
         self.modo_iface = modo_iface
         self.interface = self._selecionar_interface()
+        self._rede_da_interface = ip_rede
         self.historico_dispositivos: dict[str, Device] = {}
         self.oui_db = load_oui()
         self.gateway = self.get_gateway()
 
     def _selecionar_interface(self):
-        """Seleciona a interface de rede física descartando interfaces virtuais."""
+        """Seleciona a interface usada para alcançar a sub-rede.
+
+        Ordem de escolha (igual no Windows e no Linux):
+          1. interface informada em modo_iface, se houver;
+          2. interface que a tabela de rotas do sistema usa para a sub-rede;
+          3. primeira interface física com IP válido, descartando virtuais,
+             loopback (127.*) e endereços automáticos sem rede (169.254.*).
+        """
         if self.modo_iface != 'real' and self.modo_iface is not None:
             return self.modo_iface
+
+        iface = self._interface_da_rota()
+        if iface is not None:
+            return iface
 
         for iface in get_working_ifaces():
             nome_desc = iface.description.lower() if hasattr(iface, 'description') else ""
             if "radmin" in nome_desc or "virtual" in nome_desc or "vbox" in nome_desc:
                 continue
-            if hasattr(iface, 'ip') and iface.ip and not iface.ip.startswith("127."):
+            if hasattr(iface, 'ip') and iface.ip and not iface.ip.startswith(("127.", "169.254.")):
                 return iface
 
         return conf.iface
+
+    def _interface_da_rota(self):
+        """Interface que a tabela de rotas indica para a sub-rede, ou None."""
+        if not self.ip_rede:
+            return None
+        try:
+            rede = ipaddress.ip_network(self.ip_rede, strict=False)
+            nome, origem, _ = conf.route.route(str(rede.network_address))
+        except Exception:
+            return None
+        if not nome or not origem or origem.startswith(("127.", "169.254.", "0.")):
+            return None
+        for iface in get_working_ifaces():
+            if nome in (getattr(iface, 'network_name', None), getattr(iface, 'name', None)):
+                return iface
+        return None
+
+    def _nome_interface(self, iface) -> str:
+        return str(getattr(iface, 'network_name', iface))
 
     def scan(self) -> list[Device]:
         """Procura todos os dispositivos na rede e retorna uma lista de Device com ip/mac."""
         if not self.ip_rede:
             raise ValueError("Endereço/máscara da sub-rede não configurado")
+
+        # Se a sub-rede mudou (ex.: SET em scannerNetwork), escolhe de novo a
+        # interface e o gateway correspondentes.
+        if self.ip_rede != self._rede_da_interface:
+            self.interface = self._selecionar_interface()
+            self._rede_da_interface = self.ip_rede
+            self.gateway = self.get_gateway()
 
         conf.iface = self.interface
 
@@ -94,7 +133,7 @@ class Scanner:
                 encontrados_lista = self.scan()
                 self.gerencia_devices(encontrados_lista)
 
-                self._imprimir_relatorio()
+                self.imprimir_relatorio()
 
                 tempo_decorrido = time.time() - inicio_scan
                 espera_real = max(0.0, tempo_espera - tempo_decorrido)
@@ -103,7 +142,7 @@ class Scanner:
         except KeyboardInterrupt:
             print("fim")
 
-    def _imprimir_relatorio(self):
+    def imprimir_relatorio(self):
         print("\n" + "="*120)
         print(f" {'TIPO':<9} | {'IP':<16} | {'MAC':<18} | {'STATUS':<12} | {'FABRICANTE':<30} | {'HORA DA DESCOBERTA':<18}")
         print("="*120)
@@ -113,9 +152,14 @@ class Scanner:
 
     def get_gateway(self) -> str:
         """Retorna o IP do gateway padrão da interface selecionada."""
+        # Rotas padrão (0.0.0.0/0) da interface escolhida; com várias
+        # interfaces (ex.: VPN), evita pegar o gateway de outra placa.
+        nome = self._nome_interface(self.interface)
+        padroes = [r for r in conf.route.routes
+                   if r[0] == 0 and r[1] == 0 and r[2] not in (None, "0.0.0.0")
+                   and self._nome_interface(r[3]) == nome]
+        if padroes:
+            return min(padroes, key=lambda r: r[5] if len(r) > 5 else 0)[2]
+
         _, _, gateway = conf.route.route("0.0.0.0")
         return gateway
-
-    def _clear_historico(self):
-        """Limpa o histórico de dispositivos."""
-        self.historico_dispositivos.clear()

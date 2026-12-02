@@ -1,9 +1,13 @@
 import csv
+from pathlib import Path
 
-def load_oui() -> dict[str, str]:
+# oui.csv fica na mesma pasta deste arquivo, independente do diretório atual
+OUI_CSV = Path(__file__).resolve().parent / "oui.csv"
+
+def load_oui(caminho=OUI_CSV) -> dict[str, str]:
     oui_db = {}
 
-    with open("oui.csv", "r", encoding="utf-8-sig", newline="") as f:
+    with open(caminho, "r", encoding="utf-8-sig", newline="") as f:
         reader = csv.DictReader(f)
 
         for row in reader:
