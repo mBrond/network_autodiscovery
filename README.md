@@ -1,4 +1,4 @@
-# Gerente SNMP para a SNMP-SCANNER-MIB (Trabalho 4)
+# Gerente E Agente SNMP
 
 Aplicação de gerenciamento de redes que consulta e altera, por **SNMPv2c**, as informações publicadas pelo agente SNMP do Trabalho 3, um scanner de rede baseado em ARP. O usuário escolhe operações num menu de terminal e nunca precisa montar requisições SNMP manualmente.
 
