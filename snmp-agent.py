@@ -57,15 +57,28 @@ class ScannerInstance(MibScalarInstance):
         )
         self.getter = getter
         self.on_set = on_set
+        self.pending_value = None
+        # Valor escrito que a resposta do SET deve ecoar (RFC 3416)
+        self.valor_eco = None
 
     def getValue(self, name, **context):
+        # Logo após um SET, o pysnmp lê o objeto para montar a resposta:
+        # devolve o valor recebido uma única vez. As leituras seguintes
+        # voltam a usar o getter (ex.: scannerClearHistory volta a idle).
+        if self.valor_eco is not None:
+            valor, self.valor_eco = self.valor_eco, None
+            return valor
         return self.getSyntax().clone(self.getter())
 
     def setValue(self, value, name, **context):
-        if self.on_set is None:
-            return super().setValue(value, name, **context)
+        # A classe base valida o valor contra o tipo e as restrições da MIB
+        # e converte a falha em wrongValue para o gerente.
+        novo = super().setValue(value, name, **context)
 
-        self.pending_value = self.getSyntax().clone(value)
+        if self.on_set is None:
+            return novo
+
+        self.pending_value = novo
         return self.getSyntax().clone(self.getter())
 
     def writeCommit(self, varBind, **context):
@@ -75,6 +88,7 @@ class ScannerInstance(MibScalarInstance):
             valor = self.pending_value
             self.pending_value = None
             self.on_set(valor)
+            self.valor_eco = valor
     def writeCleanup(self, varBind, **context):
         super().writeCleanup(varBind, **context)
         self.pending_value = None
